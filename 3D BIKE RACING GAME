@@ -1,0 +1,401 @@
+
+import pygame
+import random
+import math
+import os
+
+# ======================================
+# 3D BIKE RACING GAME
+# ======================================
+
+pygame.init()
+
+WIDTH, HEIGHT = 1000, 700
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("3D Bike Racing Championship")
+
+clock = pygame.time.Clock()
+FPS = 60
+
+# Colors
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+GREEN = (25, 130, 45)
+DARK_GREEN = (15, 90, 30)
+RED = (230, 30, 30)
+BLUE = (30, 100, 255)
+YELLOW = (255, 220, 0)
+GRAY = (85, 85, 85)
+DARK_GRAY = (45, 45, 45)
+
+# Fonts
+font = pygame.font.SysFont("Arial", 25, bold=True)
+big_font = pygame.font.SysFont("Arial", 65, bold=True)
+small_font = pygame.font.SysFont("Arial", 20)
+
+# Road settings
+HORIZON = 190
+ROAD_BOTTOM = HEIGHT
+CENTER = WIDTH // 2
+
+# Game settings
+player_x = 0.0
+speed = 0.45
+max_speed = 1.0
+score = 0
+coins = 0
+game_state = "menu"
+
+# High score
+HIGH_SCORE_FILE = "bike_highscore.txt"
+
+def load_high_score():
+    try:
+        with open(HIGH_SCORE_FILE, "r") as f:
+            return int(f.read())
+    except:
+        return 0
+
+high_score = load_high_score()
+
+def save_high_score():
+    global high_score
+    if score > high_score:
+        high_score = score
+        with open(HIGH_SCORE_FILE, "w") as f:
+            f.write(str(high_score))
+
+# Road perspective
+def road_width(y):
+    t = (y - HORIZON) / (HEIGHT - HORIZON)
+    return 40 + 280 * t
+
+def road_position(x, y):
+    return CENTER + x * road_width(y)
+
+# Draw background
+def draw_background():
+    screen.fill((100, 190, 240))
+
+    # Sun
+    pygame.draw.circle(screen, YELLOW, (850, 100), 45)
+
+    # Hills
+    pygame.draw.polygon(screen, DARK_GREEN, [
+        (0, HORIZON + 30),
+        (180, 110),
+        (350, HORIZON + 30)
+    ])
+
+    pygame.draw.polygon(screen, GREEN, [
+        (550, HORIZON + 30),
+        (780, 100),
+        (1000, HORIZON + 30)
+    ])
+
+    # Grass
+    pygame.draw.rect(
+        screen, GREEN,
+        (0, HORIZON, WIDTH, HEIGHT-HORIZON)
+    )
+
+# Draw road
+def draw_road():
+    top_left = road_position(-1, HORIZON)
+    top_right = road_position(1, HORIZON)
+    bottom_left = road_position(-1, HEIGHT)
+    bottom_right = road_position(1, HEIGHT)
+
+    pygame.draw.polygon(screen, GRAY, [
+        (top_left, HORIZON),
+        (top_right, HORIZON),
+        (bottom_right, HEIGHT),
+        (bottom_left, HEIGHT)
+    ])
+
+    # Road borders
+    pygame.draw.line(
+        screen, WHITE,
+        (top_left, HORIZON),
+        (bottom_left, HEIGHT), 8
+    )
+
+    pygame.draw.line(
+        screen, WHITE,
+        (top_right, HORIZON),
+        (bottom_right, HEIGHT), 8
+    )
+
+    # Moving lane markings
+    for lane in [-1/3, 1/3]:
+        for i in range(12):
+            z = (i / 12 + (score * 0.003) % 1) % 1
+            y1 = HORIZON + z * z * (HEIGHT-HORIZON)
+            z2 = min(z + 0.045, 1)
+            y2 = HORIZON + z2 * z2 * (HEIGHT-HORIZON)
+
+            x1 = road_position(lane, y1)
+            x2 = road_position(lane, y2)
+
+            pygame.draw.line(
+                screen, WHITE,
+                (x1, y1), (x2, y2),
+                max(1, int(z * 6))
+            )
+
+    # Roadside markers
+    for i in range(15):
+        z = (i / 15 + (score * 0.004) % 1) % 1
+        y = HORIZON + z*z*(HEIGHT-HORIZON)
+        w = road_width(y)
+
+        pygame.draw.rect(
+            screen, WHITE,
+            (CENTER-w-14, y, 10, max(3, int(z*15)))
+        )
+
+        pygame.draw.rect(
+            screen, RED,
+            (CENTER+w+4, y, 10, max(3, int(z*15)))
+        )
+
+# Draw motorcycle
+def draw_bike(x, y, scale, color):
+    w = int(36 * scale)
+    h = int(75 * scale)
+
+    if w < 3:
+        return
+
+    # Wheels
+    pygame.draw.ellipse(
+        screen, BLACK,
+        (x-w//3, y+h//3, 2*w//3, h//3)
+    )
+
+    pygame.draw.ellipse(
+        screen, BLACK,
+        (x-w//3, y-h//2, 2*w//3, h//3)
+    )
+
+    # Bike body
+    pygame.draw.polygon(screen, color, [
+        (x, y-h//2),
+        (x+w//2, y),
+        (x+w//3, y+h//3),
+        (x-w//3, y+h//3),
+        (x-w//2, y)
+    ])
+
+    # Seat
+    pygame.draw.ellipse(
+        screen, DARK_GRAY,
+        (x-w//3, y-h//5, 2*w//3, h//3)
+    )
+
+    # Headlight
+    pygame.draw.circle(
+        screen, YELLOW,
+        (x, y-h//2), max(2, int(5*scale))
+    )
+
+# Enemy vehicles
+enemies = []
+
+def create_enemy():
+    lane = random.choice([-0.65, 0, 0.65])
+    enemies.append({
+        "lane": lane,
+        "z": 0.02,
+        "color": random.choice([RED, BLUE, YELLOW])
+    })
+
+def update_enemies(dt):
+    global score
+
+    for enemy in enemies[:]:
+        enemy["z"] += speed * dt * 0.00055
+
+        if enemy["z"] > 1.15:
+            enemies.remove(enemy)
+            score += 10
+
+    if len(enemies) < 4 and random.random() < 0.025:
+        create_enemy()
+
+def draw_enemies():
+    for enemy in sorted(enemies, key=lambda e: e["z"]):
+        z = enemy["z"]
+
+        if z < 0 or z > 1:
+            continue
+
+        y = HORIZON + z*z*(HEIGHT-HORIZON)
+        x = road_position(enemy["lane"], y)
+        scale = 0.2 + z*0.9
+
+        draw_bike(int(x), int(y), scale, enemy["color"])
+
+# Player bike
+def draw_player():
+    y = HEIGHT - 105
+    x = CENTER + player_x * 260
+    draw_bike(int(x), y, 1.5, BLUE)
+
+# HUD
+def draw_hud():
+    pygame.draw.rect(screen, BLACK, (15, 15, 260, 125))
+
+    screen.blit(font.render(
+        f"Score: {score}", True, WHITE), (30, 25))
+
+    screen.blit(font.render(
+        f"High Score: {high_score}", True, YELLOW), (30, 60))
+
+    screen.blit(font.render(
+        f"Speed: {int(speed*200)} KM/H", True, WHITE), (30, 95))
+
+# Start screen
+def draw_menu():
+    draw_background()
+    draw_road()
+
+    title = big_font.render(
+        "BIKE RACING 3D", True, YELLOW
+    )
+
+    screen.blit(
+        title, title.get_rect(center=(CENTER, 200))
+    )
+
+    draw_bike(CENTER, 390, 2.0, BLUE)
+
+    instructions = [
+        "Press ENTER to Start",
+        "LEFT / RIGHT Arrow: Move Bike",
+        "UP Arrow: Accelerate",
+        "DOWN Arrow: Brake",
+        "Avoid enemy bikes!"
+    ]
+
+    for i, line in enumerate(instructions):
+        txt = font.render(line, True, WHITE)
+        screen.blit(
+            txt, txt.get_rect(center=(CENTER, 490+i*35))
+        )
+
+# Game over screen
+def draw_game_over():
+    screen.fill(DARK_GRAY)
+
+    title = big_font.render(
+        "GAME OVER", True, RED
+    )
+
+    screen.blit(
+        title, title.get_rect(center=(CENTER, 220))
+    )
+
+    messages = [
+        f"Your Score: {score}",
+        f"High Score: {high_score}",
+        "Press ENTER to Restart",
+        "Press ESC to Exit"
+    ]
+
+    for i, line in enumerate(messages):
+        txt = font.render(line, True, WHITE)
+        screen.blit(
+            txt, txt.get_rect(center=(CENTER, 330+i*50))
+        )
+
+# Reset game
+def reset_game():
+    global player_x, speed, score, coins, enemies
+
+    player_x = 0
+    speed = 0.45
+    score = 0
+    coins = 0
+    enemies = []
+
+# Collision detection
+def check_collision():
+    global game_state
+
+    for enemy in enemies:
+        if enemy["z"] > 0.87:
+            if abs(enemy["lane"] - player_x) < 0.34:
+                game_state = "over"
+                save_high_score()
+                return
+
+# Main game loop
+running = True
+
+while running:
+    dt = clock.tick(FPS)
+
+    for event in pygame.event.get():
+
+        if event.type == pygame.QUIT:
+            running = False
+
+        if event.type == pygame.KEYDOWN:
+
+            if event.key == pygame.K_ESCAPE:
+                if game_state == "over":
+                    running = False
+                else:
+                    game_state = "menu"
+
+            if event.key == pygame.K_RETURN:
+
+                if game_state in ["menu", "over"]:
+                    reset_game()
+                    game_state = "playing"
+
+    keys = pygame.key.get_pressed()
+
+    if game_state == "menu":
+        draw_menu()
+
+    elif game_state == "playing":
+
+        # Bike movement
+        if keys[pygame.K_LEFT]:
+            player_x -= 0.0035 * dt
+
+        if keys[pygame.K_RIGHT]:
+            player_x += 0.0035 * dt
+
+        player_x = max(-0.85, min(0.85, player_x))
+
+        # Speed control
+        if keys[pygame.K_UP]:
+            speed = min(max_speed, speed + 0.0005*dt)
+        elif keys[pygame.K_DOWN]:
+            speed = max(0.2, speed - 0.0008*dt)
+        else:
+            speed = min(max_speed, speed + 0.0001*dt)
+
+        # Score
+        score += int(speed * dt * 0.02)
+
+        # Update game objects
+        update_enemies(dt)
+        check_collision()
+
+        # Render
+        draw_background()
+        draw_road()
+        draw_enemies()
+        draw_player()
+        draw_hud()
+
+    elif game_state == "over":
+        draw_game_over()
+
+    pygame.display.flip()
+
+pygame.quit()
